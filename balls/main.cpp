@@ -11,8 +11,8 @@
 #define WINDOW_H 800
 #define WINDOW_W 1200
 #define VALID_AREA WINDOW_W - 250
-#define DRAW_LIST_SIZE UINT16_MAX
-#define BALL_LIST_SIZE UINT16_MAX
+#define DRAW_LIST_SIZE 256
+#define BALL_LIST_SIZE 256
 
 typedef int8_t i8;
 typedef int16_t i16;
@@ -240,7 +240,6 @@ int main() {
                         spr->setFillColor(rand_color());
                         spr->rotate(spr->getRotation() + radians(2));
                     }
-
                     if (spr->getPosition().x > VALID_AREA) {
                         score++;
                         if (lives < 20)

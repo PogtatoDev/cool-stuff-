@@ -30,8 +30,8 @@ int main() {
         SDL_RenderClear(renderer);
 
         SDL_GetMouseState(&x, &y);
-        SDL_SetRenderDrawColor(renderer, 255, 0, 0, 0);
-        SDL_RenderFillRect(renderer, &(SDL_Rect) { x, y, 10, 10 });
+        SDL_SetRenderDrawColor(renderer, rand() % 255, rand() % 255, rand() % 255, 255);
+        SDL_RenderFillRect(renderer, &(SDL_Rect) { x, y, 50, 50 });
 
         SDL_RenderPresent(renderer);
     }

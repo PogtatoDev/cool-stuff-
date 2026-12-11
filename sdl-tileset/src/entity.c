@@ -1,96 +1,89 @@
-#ifndef __ENTITY__
-#define __ENTITY__
-
-#include "utils.c"
-#include "drawpool.c"
-
 #include <SDL2/SDL.h>
-#include <stdio.h>
-#include <stdlib.h>
 
-#define ENTITY_COLLIDING (1 << 1)
-#define ENTITY_NOCLIP    (1 << 2)
-#define ENTITY_ACTIVE    (1 << 3)
+#include <entity.h>
+#include <drawpool.h>
 
-typedef struct EntityBase {
-    SDL_Point position;
+typedef struct CS_Game CS_Game;
+typedef int CS_EntityID;
 
-    int flags;
-    int draw_item_id;
-    int type;
-    int id;
+int CS_push_inactive(const void* a, const void* b) {
+    const CS_EntityBase* item1 = (CS_EntityBase*)a;
+    const CS_EntityBase* item2 = (CS_EntityBase*)b;
 
-    void (*ready) (struct EntityBase*);
-    void (*update)(struct EntityBase*);
-} EntityBase;
+    if (!(item1->flags & CS_ENTITY_ACTIVE) && !(item2->flags & CS_ENTITY_ACTIVE)) return 0;
+    if (!(item1->flags & CS_ENTITY_ACTIVE)) return 1;
+    if (!(item2->flags & CS_ENTITY_ACTIVE)) return -1;
 
-int push_inactive(const void* a, const void* b);
-int draw_pool_insert_sprite_size(
-        SDL_Texture* sprite,
-        SDL_Point position,
-        SDL_Point size,
-        int z_idx,
-        int flags,
-
-        DrawItem* draw_pool,
-        int draw_pool_size,
-        int* active_draw_items
-);
-
-int place_entity(
-        SDL_Point position,
-        int type,
-        int draw_item_id,
-        int flags,
-        void (*ready) (struct EntityBase*),
-        void (*update)(struct EntityBase*),
-
-        EntityBase* entity_pool,
-        int entity_pool_size,
-        int* active_entities
-) {
-    int idx = -1;
-    for (int i = 0; i < entity_pool_size; i++) {
-        if (!(entity_pool[i].flags & ENTITY_ACTIVE)) {
-            idx = i;
-            break;
-        }
-    }
-
-    if (idx == -1) {
-        printf("br.c");
-        exit(1);
-    }
-
-    entity_pool[idx].type = type;
-    entity_pool[idx].position = position;
-    entity_pool[idx].flags |= ENTITY_ACTIVE;
-    entity_pool[idx].draw_item_id = draw_item_id;
-
-    return entity_pool[idx].id;
+    return (item1->id - item2->id);
 }
 
-int place_entity_with_sprite(
+CS_EntityBase* CS_EntityGetFromID(CS_EntityContext* ctx, int id) {
+    for (int i = 0; i < ctx->active_entities; i++) {
+        if (ctx->entity_pool[i].id == id) {
+            return &(ctx->entity_pool[i]);
+        }
+    }
+
+    return NULL;
+}
+
+CS_EntityID CS_entity_finalize_creation(
+        CS_EntityBase* entity,
+        SDL_FRect* dest_rect,
+        CS_DrawItemID draw_item_id,
+        CS_Flags flags,
+        void (*ready) (struct CS_EntityBase*, CS_Game* game),
+        void (*update)(struct CS_EntityBase*, CS_Game*, float),
+        void* owner,
+        CS_EntityContext* ctx,
+        CS_Game* game
+) {
+    entity->dest_rect = *dest_rect;
+    entity->hitbox    = *dest_rect;
+
+    entity->flags |= (CS_ENTITY_ACTIVE | flags);
+    entity->draw_item_id = draw_item_id;
+    entity->update = update;
+
+    if (owner) {
+        entity->owner = owner;
+    }
+
+    ctx->active_entities += 1;
+
+    entity->ready = ready;
+    if (entity->ready) {
+        entity->ready(entity, game);
+    }
+
+    int id = entity->id;
+    qsort(ctx->entity_pool, ctx->entity_pool_size, sizeof(CS_EntityBase), CS_push_inactive);
+    return id;
+}
+
+CS_EntityID CS_EntityCreate(
+        CS_Game* game,
+
+        CS_EntityContext* entity_ctx,
+        CS_DrawContext*   draw_ctx,
+
         SDL_Texture* sprite,
+
+        SDL_FRect* dest_rect,
+
+        CS_Flags draw_item_flags,
+        CS_Flags entity_flags,
+
         int z_idx,
-        int draw_item_flags,
-        SDL_Point position,
-        int type,
-        int entity_flags,
-        void (*ready) (struct EntityBase*),
-        void (*update)(struct EntityBase*),
 
-        EntityBase* entity_pool,
-        int entity_pool_size,
-        int* active_entities,
+        void (*ready) (struct CS_EntityBase*, CS_Game*),
+        void (*update)(struct CS_EntityBase*, CS_Game*, float),
 
-        DrawItem* draw_pool,
-        int draw_pool_size,
-        int* active_draw_items
+        void* owner
 ) {
     int idx = -1;
-    for (int i = 0; i < entity_pool_size; i++) {
-        if (!(entity_pool[i].flags & ENTITY_ACTIVE)) {
+    for (int i = 0; i < entity_ctx->entity_pool_size; i++) {
+        if (!(entity_ctx->entity_pool[i].flags & CS_ENTITY_ACTIVE)) {
             idx = i;
             break;
         }
@@ -101,27 +94,34 @@ int place_entity_with_sprite(
         exit(1);
     }
 
-    entity_pool[idx].type = type;
-    entity_pool[idx].position = position;
-    entity_pool[idx].flags |= ENTITY_ACTIVE;
 
-    int w, h;
-    SDL_QueryTexture(sprite, NULL, NULL, &w, &h);
-
-    int id = draw_pool_insert_sprite_size(
+    int draw_item_id = CS_DrawPoolInsertSprite(
+            draw_ctx,
             sprite,
-            position,
-            (SDL_Point) { w, h },
+            NULL,
+            dest_rect,
             z_idx,
-            draw_item_flags,
-            draw_pool, draw_pool_size, active_draw_items
+            draw_item_flags
     );
 
-    entity_pool[idx].draw_item_id = id;
-    id = entity_pool[idx].id;
-
-    qsort(entity_pool, entity_pool_size, sizeof(EntityBase), push_inactive);
-    return entity_pool[idx].id;
+    SDL_FRect* rect = &CS_DrawPoolGetItemFromID(draw_ctx, draw_item_id)->rect;
+    return CS_entity_finalize_creation(
+            &(entity_ctx->entity_pool[idx]),
+            rect,
+            draw_item_id, entity_flags,
+            ready, update, owner,
+            entity_ctx, game
+    );
 }
 
-#endif
+void CS_EntityRemove(CS_EntityContext* ctx, CS_EntityID id) {
+    for (int i = 0; i < ctx->entity_pool_size; i++) {
+        if (ctx->entity_pool[i].id == id) {
+            ctx->entity_pool[i].flags &= ~CS_ENTITY_ACTIVE;
+            break;
+        }
+    }
+
+    ctx->active_entities -= 1;
+    qsort(ctx->entity_pool, ctx->entity_pool_size, sizeof(CS_EntityBase), CS_push_inactive);
+}

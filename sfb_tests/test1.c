@@ -14,7 +14,7 @@ typedef struct {
 } Vec2;
 
 
-static inline __attribute__((always_inline)) void drawPixel(Vec2* position, Vec2* window_size, uint32_t color, uint32_t* buffer) {
+static inline void drawPixel(Vec2* position, Vec2* window_size, uint32_t color, uint32_t* buffer) {
     if (position->y > window_size->y || position->x > window_size->x) {
         return;
     }
@@ -83,7 +83,6 @@ int main(void) {
             0
     );
 
-
     SDL_FreeFormat(window.format);
     window.format = SDL_AllocFormat(window.display_mode.format);
     window.target_fps = INFINITY;
@@ -100,10 +99,7 @@ int main(void) {
 
         Vec2 mouse_pos = (Vec2) {};
         SDL_GetMouseState(&mouse_pos.x, &mouse_pos.y);
-
         drawLine(&(Vec2) { 0, 0 }, &mouse_pos, &WINDOW_SIZE, SDL_MapRGB(window.format, 255, 0, 0), buffer);
-
-
         sfb_update_with_buffer(&window, buffer, WINDOW_W, WINDOW_H);
     }
 

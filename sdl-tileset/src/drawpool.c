@@ -1,40 +1,45 @@
-#ifndef __DRAWPOOL__
-#define __DRAWPOOL__
-
-#include <stdio.h>
 #include <SDL2/SDL.h>
 
-#define DRAWPOOL_FINALIZE_INSERTION\
-    if (z_idx == -1) { \
-        draw_pool[idx].z_idx = idx; \
-    } else { \
-        draw_pool[idx].z_idx = z_idx; \
-    } \
-    draw_pool[idx].flags |= DRAWITEM_ACTIVE; \
-    draw_pool[idx].flags |= flags; \
-    *(active_draw_items) += 1; \
-    qsort(draw_pool, draw_pool_size, sizeof(DrawItem), cmp_z_idx); \
+#include <drawitem.h>
+#include <drawpool.h>
 
-#include "defines.c"
-#include "drawitem.c"
-#include "utils.c"
+int CS_cmp_z_idx(const void* a, const void* b) {
+    const CS_DrawItem* item1 = (CS_DrawItem*)a;
+    const CS_DrawItem* item2 = (CS_DrawItem*)b;
 
-int push_inactive(const void* a, const void* b);
+    if (!(item1->flags & CS_DRAWITEM_ACTIVE) && !(item2->flags & CS_DRAWITEM_ACTIVE)) return 0;
+    if (!(item1->flags & CS_DRAWITEM_ACTIVE)) return 1;
+    if (!(item2->flags & CS_DRAWITEM_ACTIVE)) return -1;
 
-int draw_pool_insert_sprite_size(
-        SDL_Texture* sprite,
-        SDL_Point position,
-        SDL_Point size,
+    return (item1->z_idx - item2->z_idx);
+}
+
+CS_DrawItemID CS_draw_pool_finalize_insertion(
+        CS_DrawContext* ctx,
         int z_idx,
-        int flags,
-
-        DrawItem* draw_pool,
-        int draw_pool_size,
-        int* active_draw_items
+        int idx,
+        CS_Flags flags
 ) {
+    if (z_idx == -1) {
+        ctx->draw_pool[idx].z_idx = idx;
+    } else {
+        ctx->draw_pool[idx].z_idx = z_idx;
+    }
+
+    ctx->draw_pool[idx].flags |= CS_DRAWITEM_ACTIVE;
+    ctx->draw_pool[idx].flags |= flags;
+    ctx->active_draw_items += 1;
+    CS_DrawItemID id = ctx->draw_pool[idx].id;
+
+    qsort(ctx->draw_pool, ctx->draw_pool_size, sizeof(CS_DrawItem), CS_cmp_z_idx);
+
+    return id;
+}
+
+int CS_find_empty_slot(CS_DrawContext* ctx) {
     int idx = -1;
-    for (int i = 0; i < draw_pool_size; i++) {
-        if (!(draw_pool[i].flags & DRAWITEM_ACTIVE)) {
+    for (int i = 0; i < ctx->draw_pool_size; i++) {
+        if (!(ctx->draw_pool[i].flags & CS_DRAWITEM_ACTIVE)) {
             idx = i;
             break;
         }
@@ -45,118 +50,99 @@ int draw_pool_insert_sprite_size(
         exit(-1);
     }
 
-    // seeyuhis
-
-    SDL_Rect dest_rect;
-
-    dest_rect.w = size.x;
-    dest_rect.h = size.y;
-    // im back form santo domingo
-    dest_rect.x = position.x;
-    dest_rect.y = position.y;
-
-    draw_pool[idx].type = SPRITE;
-    draw_pool[idx].Sprite.sprite = sprite;
-    draw_pool[idx].Sprite.dest_rect = dest_rect;
-
-    int id = draw_pool[idx].id;
-    DrawItem* temp_drawitem = &draw_pool[idx];
-
-    DRAWPOOL_FINALIZE_INSERTION;
-#ifdef __DEBUG__
-    printf(
-            "created sprite drawitem\n pos: %d %d\n size: %d %d\n texture: %p\n id: %d\n drawitem: %p\n",
-            position.x, position.y,
-            size.x, size.y,
-            sprite,
-            id, temp_drawitem
-     );
-#endif
-
-    return id;
+    return idx;
 }
 
-int draw_pool_insert_rect(
-        SDL_Rect* rect,
-        SDL_Color color,
+CS_DrawItemID CS_DrawPoolInsertSprite(
+        CS_DrawContext* ctx,
+        SDL_Texture* sprite,
+        SDL_Rect* src_rect,
+        SDL_FRect* dest_rect,
         int z_idx,
-        int flags,
-
-        DrawItem* draw_pool,
-        int draw_pool_size,
-        int* active_draw_items
+        CS_Flags flags
 ) {
-    int idx = -1;
-    for (int i = 0; i < draw_pool_size; i++) {
-        if (!(draw_pool[i].flags & DRAWITEM_ACTIVE)) {
-            idx = i;
-            break;
+    int idx = CS_find_empty_slot(ctx);
+
+    // seeyuhis
+
+    if (dest_rect) {
+        ctx->draw_pool[idx].rect = *dest_rect;
+
+        if (dest_rect->w == -1 || dest_rect->h == -1) {
+            int w, h;
+
+            SDL_QueryTexture(
+                    sprite,
+                    NULL, NULL,
+                    &w, &h
+            );
+
+            ctx->draw_pool[idx].rect.w = w;
+            ctx->draw_pool[idx].rect.h = h;
         }
     }
 
-    if (idx == -1) {
-        fputs("hhat", stderr);
-        exit(-1);
+    if (src_rect) {
+        ctx->draw_pool[idx].src_rect = *src_rect;
+        ctx->draw_pool[idx].flags |= CS_DRAWITEM_HAS_SRC_RECT;
     }
 
-    draw_pool[idx].type = RECT;
-    draw_pool[idx].Rect.rect = *rect;
-    draw_pool[idx].Rect.rect_color = color;
+    ctx->draw_pool[idx].type     = CS_DRAWITEM_TYPE_SPRITE;
+    ctx->draw_pool[idx].sprite   = sprite;
 
-    int id = draw_pool[idx].id;
-    DrawItem* temp_drawitem = &draw_pool[idx];
-    DRAWPOOL_FINALIZE_INSERTION;
-#ifdef __DEBUG__
-    printf(
-            "created rect drawitem\n pos: %d %d\n size: %d %d\n rect: %p\n id: %d\n drawitem: %p\n",
-            rect->x, rect->y,
-            rect->w, rect->h,
-            rect,
-            id, temp_drawitem
-     );
-#endif
-    return id;
+    return CS_draw_pool_finalize_insertion(ctx, z_idx, idx, flags);
 }
 
-inline DrawItem* get_item_from_id(int id, DrawItem* draw_pool, int draw_pool_size) {
-    for (int i = 0; i < draw_pool_size; i++) {
-        if (draw_pool[i].id == id) {
-            return &draw_pool[i];
+CS_DrawItemID CS_DrawPoolInsertRect(
+        CS_DrawContext* ctx,
+        SDL_FRect* rect,
+        SDL_Color color,
+        int z_idx,
+        CS_Flags flags
+) {
+    int idx = CS_find_empty_slot(ctx);
+
+    ctx->draw_pool[idx].type       = CS_DRAWITEM_TYPE_RECT;
+    ctx->draw_pool[idx].rect       = *rect;
+    ctx->draw_pool[idx].rect_color = color;
+
+    return CS_draw_pool_finalize_insertion(ctx, z_idx, idx, flags);
+}
+
+CS_DrawItem* CS_DrawPoolGetItemFromID(CS_DrawContext* ctx, int id) {
+    for (int i = 0; i < ctx->draw_pool_size; i++) {
+        if (ctx->draw_pool[i].id == id) {
+            return &ctx->draw_pool[i];
         }
     }
 
     return NULL;
 }
 
-inline void draw_pool_clear(DrawItem* draw_pool, int draw_pool_size, int* active_draw_items) {
-    for (int i = 0; i < draw_pool_size; i++) {
-        draw_pool[i].flags &= ~DRAWITEM_ACTIVE;
-    }
 
-    active_draw_items = 0;
-}
 
-void draw_pool_remove(
-        int draw_item_id,
-
-        DrawItem* draw_pool,
-        int draw_pool_size,
-        int* active_draw_items
+CS_Bool CS_DrawPoolRemove(
+        CS_DrawContext* ctx,
+        int draw_item_id
 ) {
-    for (int i = 0; i < draw_pool_size; i++) {
-        if (draw_pool[i].id == draw_item_id) {
-            draw_pool[i].flags &= ~DRAWITEM_ACTIVE;
-            break;
+    for (int i = 0; i < ctx->draw_pool_size; i++) {
+        if (ctx->draw_pool[i].id == draw_item_id && (ctx->draw_pool[i].flags & CS_DRAWITEM_ACTIVE)) {
+            ctx->draw_pool[i].flags &= ~CS_DRAWITEM_ACTIVE;
+            ctx->active_draw_items -= 1;
+
+            qsort(ctx->draw_pool, ctx->draw_pool_size, sizeof(CS_DrawItem), CS_cmp_z_idx);
+
+            return CS_True;
         }
     }
 
-#ifdef __DEBUG__
-    printf("deleted drawitem with id %d\n", draw_item_id);
-#endif
-
-    (*active_draw_items) -= 1;
-    qsort(draw_pool, draw_pool_size, sizeof(DrawItem), cmp_z_idx);
+    return CS_False;
 }
 
-#undef DRAWPOOL_FINALIZE_INSERTION
-#endif
+void CS_DrawPoolClear(CS_DrawContext* ctx) {
+    for (int i = 0; i < ctx->draw_pool_size; i++) {
+        ctx->draw_pool[i].flags &= ~CS_DRAWITEM_ACTIVE;
+    }
+
+    ctx->active_draw_items = 0;
+}
